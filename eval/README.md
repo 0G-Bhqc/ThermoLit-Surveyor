@@ -36,11 +36,15 @@
 ## 运行评测
 
 ```bash
-# 校验金标集格式(无需 API key)
-python eval/evaluate.py --gold eval/golden/thermoelectric_sample.jsonl --validate
+# 校验 5 条已标记审核的 PbTe 金标(无需 API key)
+python eval/evaluate.py --gold eval/golden/thermoelectric_pbte_verified.jsonl --validate
+
+# 合成示例与 3 条待审草稿只用于演示
+python eval/evaluate.py --gold eval/golden/thermoelectric_sample.jsonl --mode demo --validate
+python eval/evaluate.py --gold eval/golden/thermoelectric_pbte_pending.jsonl --mode demo --validate
 
 # 完整评测(需要 DEEPSEEK_API_KEY;对每条 excerpt 跑真实抽取 + 确定性解析,与真值比对)
-python eval/evaluate.py --gold eval/golden/thermoelectric_sample.jsonl
+python eval/evaluate.py --gold eval/golden/thermoelectric_pbte_verified.jsonl
 ```
 
 ## 真实模型端到端烟雾测试(real_model_smoke.py)

@@ -11,8 +11,10 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import statistics
 import sys
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,6 +25,15 @@ AUDIT_KEY = {"seebeck_coefficient": "S_si_V_per_K",
              "electrical_conductivity": "sigma_si_S_per_m",
              "thermal_conductivity": "kappa_si_W_per_mK",
              "zT_value": "zT_reported"}
+
+_ORIGINAL_UNITS = {
+    "seebeck_coefficient": re.compile(r"[µμum]?V\s*(?:/\s*K\b|[·\s]*K\s*\^?-1)"),
+    "electrical_conductivity": re.compile(
+        r"(?:S\s*(?:/\s*c?m\b|[·\s]*c?m\s*\^?-1)"
+        r"|[µμum]?(?:Ω|ohm)\s*[·\s]*c?m\b)", re.IGNORECASE),
+    "thermal_conductivity": re.compile(
+        r"m?W\s*(?:/\s*\(?c?m[·\s/]*K\b|[·\s]*c?m\s*\^?-1[·\s]*K\s*\^?-1)"),
+}
 
 
 def formal_problems(entry: dict) -> list[str]:
@@ -58,11 +69,19 @@ def formal_problems(entry: dict) -> list[str]:
         if not isinstance(spec, dict):
             problems.append(f"{param} 不是对象")
             continue
-        if not str(spec.get("text") or "").strip():
-            problems.append(f"{param} 缺少原文单位")
+        text = str(spec.get("text") or "").strip()
+        normalized = unicodedata.normalize("NFKC", text).replace("−", "-")
+        unit = _ORIGINAL_UNITS.get(param)
+        if not text or (unit is not None and unit.search(normalized) is None):
+            problems.append(f"{param} 缺少可识别的原文数值或单位")
         si = spec.get("si")
         if isinstance(si, bool) or not isinstance(si, (int, float)) or not math.isfinite(si):
             problems.append(f"{param} 的 si 不是有限数值")
+        if "abs_tol" in spec:
+            tol = spec["abs_tol"]
+            if (isinstance(tol, bool) or not isinstance(tol, (int, float))
+                    or not math.isfinite(tol) or tol < 0):
+                problems.append(f"{param} 的 abs_tol 必须为非负有限 SI 数值")
     return problems
 
 

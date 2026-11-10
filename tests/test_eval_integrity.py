@@ -22,6 +22,19 @@ def _entry(**extra):
 
 
 class EvalIntegrityTest(unittest.TestCase):
+    def test_formal_requires_original_unit_and_finite_nonnegative_tolerance(self):
+        entry = _entry()
+        sigma = entry["expected"]["values"]["electrical_conductivity"]
+        sigma.update(text="0", abs_tol=-1.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "gold.jsonl"
+            path.write_text(json.dumps(entry), encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "原文数值或单位.*abs_tol"):
+                load_gold(path)
+            sigma.update(text="0 S cm⁻¹", abs_tol=1e-9)
+            path.write_text(json.dumps(entry), encoding="utf-8")
+            self.assertEqual(len(load_gold(path)), 1)
+
     def test_one_extraction_feeds_recall_and_fabrication(self):
         calls = {"n": 0}
 
