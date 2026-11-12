@@ -196,6 +196,11 @@ automatically when `SCIVERSE_TOKEN` is configured:
 python -m unittest discover -s tests -v    # or: python test_agent.py
 ```
 
+On 2026-11-12, the local Python 3.12 run completed 137 tests: 136 passed and
+the real API integration test was skipped because `SCIVERSE_TOKEN` was not
+configured. The historical formal gold file currently fails validation because
+one record remains under review; see [evaluation notes](eval/README.md).
+
 ---
 
 ## 📜 License
