@@ -52,8 +52,13 @@ verdicts = evaluate_hypotheses(state["hypotheses"], {"S": -1.8e-4, "sigma": 1.2e
 
 ## 结果缓存
 
-设置 `THERMOLIT_CACHE` 后,同一 (prompt, model) 的 LLM 调用与同一 (query, top_k) 的检索
-直接命中 SQLite 缓存——评测迭代、演示复跑零重复消耗。命中情况见 `metrics.llm_cache`。
+设置 `THERMOLIT_CACHE` 后，模型与检索响应写入 SQLite。模型缓存考虑端点、模型、温度、
+完整消息和调用参数。命中情况见 `metrics.llm_cache`。
+
+检索缓存默认限于同一个 `SciverseAdapter` 实例，有效期为 24 小时。明确知道两个实例
+使用相同后端与账号范围时，可以指定相同的非敏感 `cache_namespace` 来复用，账号身份
+仍参与缓存键。设置 `cache_ttl_seconds` 调整有效期，调用 `search_sync(..., refresh=True)`
+或 `semantic_search_async(..., refresh=True)` 强制刷新。命名空间应使用普通标识，不要填入密钥。
 
 ## 测试
 

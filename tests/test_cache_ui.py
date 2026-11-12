@@ -127,3 +127,69 @@ class TestFormatState(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestCacheIdentity(unittest.TestCase):
+    def test_backend_and_complete_messages_are_isolated(self):
+        cache = ResultCache(":memory:")
+        a, b = _Inner(), _Inner()
+        one = _CachedLLM(a, cache, "model", identity={"endpoint": "A"})
+        two = _CachedLLM(b, cache, "model", identity={"endpoint": "B"})
+        one.invoke([_Msg("first"), _Msg("second")])
+        two.invoke([_Msg("first"), _Msg("second")])
+        one.invoke([_Msg("first"), _Msg("changed")])
+        one.invoke([_Msg("first"), _Msg("second")])
+        self.assertEqual(a.calls, 2)
+        self.assertEqual(b.calls, 1)
+        cache.conn.close()
+
+
+class TestSearchProviderIsolation(unittest.TestCase):
+    def test_different_instances_do_not_share_search_results(self):
+        from thermolit.adapter import SciverseAdapter
+        cache = ResultCache(":memory:")
+        first, second = SciverseAdapter(token="a"), SciverseAdapter(token="b")
+        first._client, second._client = MagicMock(), MagicMock()
+        first._client.semantic_search.return_value = {"hits": [{"title": "A", "doi": "10.1/a", "chunk": "a"}]}
+        second._client.semantic_search.return_value = {"hits": [{"title": "B", "doi": "10.1/b", "chunk": "b"}]}
+        with patch("thermolit.cache.get_global_cache", return_value=cache):
+            first.search_sync("same", 2)
+            result = second.search_sync("same", 2)
+        self.assertEqual(result[0]["title"], "B")
+        self.assertEqual(second._client.semantic_search.call_count, 1)
+        cache.conn.close()
+
+
+class TestSearchCacheRefresh(unittest.TestCase):
+    def test_explicit_scope_ttl_refresh_and_account_isolation(self):
+        from thermolit.adapter import SciverseAdapter
+        cache = ResultCache(":memory:")
+        a = SciverseAdapter(token="token-a", cache_namespace="shared", cache_ttl_seconds=10)
+        b = SciverseAdapter(token="token-a", cache_namespace="shared", cache_ttl_seconds=10)
+        c = SciverseAdapter(token="token-b", cache_namespace="shared", cache_ttl_seconds=10)
+        for adapter, title in ((a, "A"), (b, "B"), (c, "C")):
+            adapter._client = MagicMock()
+            adapter._client.semantic_search.return_value = {"hits": [{"title": title, "doi": "10.1/x", "chunk": "value"}]}
+        with patch("thermolit.cache.get_global_cache", return_value=cache), \
+             patch("thermolit.adapter.time.time", return_value=100.0):
+            self.assertEqual(a.search_sync("same", 2)[0]["title"], "A")
+            self.assertEqual(b.search_sync("same", 2)[0]["title"], "A")
+            self.assertEqual(c.search_sync("same", 2)[0]["title"], "C")
+            self.assertEqual(b.search_sync("same", 2, refresh=True)[0]["title"], "B")
+        with patch("thermolit.cache.get_global_cache", return_value=cache), \
+             patch("thermolit.adapter.time.time", return_value=111.0):
+            self.assertEqual(a.search_sync("same", 2)[0]["title"], "A")
+        self.assertEqual(a._client.semantic_search.call_count, 2)
+        self.assertEqual(b._client.semantic_search.call_count, 1)
+        self.assertEqual(c._client.semantic_search.call_count, 1)
+        cache.conn.close()
+
+    def test_unavailable_cache_falls_back_to_backend(self):
+        from thermolit.adapter import SciverseAdapter
+        cache = ResultCache(":memory:")
+        cache.conn.close()
+        adapter = SciverseAdapter(token="token")
+        adapter._client = MagicMock()
+        adapter._client.semantic_search.return_value = {"hits": [{"title": "A", "doi": "10.1/x", "chunk": "value"}]}
+        with patch("thermolit.cache.get_global_cache", return_value=cache):
+            self.assertEqual(adapter.search_sync("test", 2)[0]["title"], "A")
+        self.assertEqual(adapter._client.semantic_search.call_count, 1)

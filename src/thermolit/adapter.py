@@ -13,7 +13,13 @@ sciverse_adapter.py — Sciverse API 适配层。
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import logging
+import math
 import re
+import sqlite3
+import time
+import uuid
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional
 
@@ -26,6 +32,7 @@ except ImportError:  # pragma: no cover
 
 _CROSSREF_API = "https://api.crossref.org/works"
 _TITLE_SIM_THRESHOLD = 0.60
+logger = logging.getLogger("thermolit")
 
 # 数值密度评分:命中"数字+输运单位"或 zT 字样的段落更可能产出可解析参数
 _NUMERIC_DENSITY_RE = re.compile(
@@ -125,9 +132,20 @@ def dedup_papers(papers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 class SciverseAdapter:
     """Sciverse API MCP/Skill Adapter:语义检索 + 全文段落证据。"""
 
-    def __init__(self, token: str = SCIVERSE_TOKEN):
+    def __init__(self, token: str = SCIVERSE_TOKEN, *, cache_namespace: Optional[str] = None,
+                 cache_ttl_seconds: float = 86400):
         self.token = token
         self._client: Optional[Any] = None
+        if cache_namespace is not None and (
+                not isinstance(cache_namespace, str)
+                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", cache_namespace)
+                or cache_namespace == token):
+            raise ValueError("cache_namespace 必须是不包含凭证的短名称")
+        if not math.isfinite(cache_ttl_seconds) or cache_ttl_seconds < 0:
+            raise ValueError("cache_ttl_seconds 必须为有限非负数")
+        self._search_cache_namespace = cache_namespace or uuid.uuid4().hex
+        self._search_cache_account = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        self._search_cache_ttl = float(cache_ttl_seconds)
 
     @property
     def client(self) -> Any:
@@ -141,7 +159,8 @@ class SciverseAdapter:
             self._client = AgentToolsClient(token=self.token)
         return self._client
 
-    async def semantic_search_async(self, query: str, top_k: int = 3) -> List[Dict[str, Any]]:
+    async def semantic_search_async(self, query: str, top_k: int = 3, *,
+                                    refresh: bool = False) -> List[Dict[str, Any]]:
         """对 25M+ 全文段落块做语义检索,返回标准化论文段落列表。失败时抛异常由调用方决定降级策略。
 
         兼容同步/异步两种 client(真实 sciverse 客户端为 async);
@@ -150,11 +169,21 @@ class SciverseAdapter:
         from thermolit.cache import get_global_cache
 
         cache = get_global_cache()
-        cache_payload = {"query": query, "top_k": top_k}
-        if cache is not None:
-            cached = cache.get("search", cache_payload)
-            if cached is not None:
-                return cached
+        cache_payload = {"version": 3, "provider": "sciverse", "namespace": self._search_cache_namespace,
+                         "account": self._search_cache_account, "query": query, "top_k": top_k}
+        if cache is not None and not refresh:
+            try:
+                cached = cache.get("search", cache_payload)
+            except (sqlite3.Error, ValueError, TypeError) as exc:
+                logger.warning("检索缓存读取失败，直接请求后端: %s", type(exc).__name__)
+                cached = None
+            if isinstance(cached, dict):
+                fetched = cached.get("fetched_at")
+                papers = cached.get("papers")
+                if (isinstance(fetched, (int, float)) and not isinstance(fetched, bool)
+                        and 0 <= time.time() - fetched < self._search_cache_ttl
+                        and isinstance(papers, list)):
+                    return papers
 
         # 数值密度预筛(fetch-and-rank):多取一倍候选,数值密集段优先,
         # 提升每条记录产出可解析参数的概率(真实校准:综述性段落占比过高)
@@ -213,8 +242,11 @@ class SciverseAdapter:
             c["doi"] = doi
             papers.append(c)
         if cache is not None:
-            cache.set("search", cache_payload, papers)
+            try:
+                cache.set("search", cache_payload, {"fetched_at": time.time(), "papers": papers})
+            except (sqlite3.Error, ValueError, TypeError) as exc:
+                logger.warning("检索缓存写入失败: %s", type(exc).__name__)
         return papers
 
-    def search_sync(self, query: str, top_k: int = 3) -> List[Dict[str, Any]]:
-        return asyncio.run(self.semantic_search_async(query, top_k=top_k))
+    def search_sync(self, query: str, top_k: int = 3, *, refresh: bool = False) -> List[Dict[str, Any]]:
+        return asyncio.run(self.semantic_search_async(query, top_k=top_k, refresh=refresh))
