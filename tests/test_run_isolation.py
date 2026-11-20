@@ -58,6 +58,34 @@ class TestApiConstraints(unittest.TestCase):
                 SurveyRequest(query="test", **kwargs)
 
 
+class TestRunAgentConstraints(unittest.TestCase):
+    def test_run_agent_rejects_invalid_options_before_building_graph(self):
+        for kwargs in (
+            {"top_k": 0}, {"top_k": 21}, {"top_k": True}, {"top_k": "3"},
+            {"num_followup": -1}, {"num_followup": 9},
+            {"num_followup": False}, {"num_followup": "0"},
+        ):
+            with self.subTest(kwargs=kwargs), patch.object(graph, "build_survey_app") as build:
+                with self.assertRaises(ValueError):
+                    graph.run_agent("test", check_dois=False, **kwargs)
+                build.assert_not_called()
+
+    def test_zero_followup_is_preserved_as_an_explicit_option(self):
+        captured = {}
+
+        class App:
+            def invoke(self, state):
+                captured.update(state)
+                return {"metrics": {}, "all_records": [], "hypotheses": []}
+
+        with patch.object(graph, "build_survey_app", return_value=App()), \
+             patch.object(graph.doi_mod, "extract_dois", return_value=[]):
+            graph.run_agent("test", top_k=1, num_followup=0, check_dois=False)
+
+        self.assertEqual(captured["search_top_k"], 1)
+        self.assertEqual(captured["num_followup"], 0)
+
+
 class TestApiCapacityAndRetention(unittest.TestCase):
     def test_queue_capacity_and_release_after_failed_job(self):
         import threading

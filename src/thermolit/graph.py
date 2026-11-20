@@ -565,12 +565,22 @@ def run_agent(query: str = "Bi2Te3 thermoelectric figure of merit zT Seebeck con
     checkpoint_path: 提供 Sqlite 路径则启用断点续跑(thread_id 由 query+profile 派生)。
     """
     profile = profile or THERMOELECTRIC_PROFILE
+    resolved_top_k = SEARCH_TOP_K if top_k is None else top_k
+    resolved_followup = NUM_FOLLOWUP_QUERIES if num_followup is None else num_followup
+    for name, value, lower, upper in (
+        ("top_k", resolved_top_k, 1, 20),
+        ("num_followup", resolved_followup, 0, 8),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{name} 必须是整数")
+        if not lower <= value <= upper:
+            raise ValueError(f"{name} 必须在 [{lower}, {upper}]")
     stats = _RunStats()
     initial_state = {
         "initial_query": query,
         "material_system": query,
-        "search_top_k": SEARCH_TOP_K if top_k is None else top_k,
-        "num_followup": NUM_FOLLOWUP_QUERIES if num_followup is None else num_followup,
+        "search_top_k": resolved_top_k,
+        "num_followup": resolved_followup,
         "metrics": {},
     }
     app = build_survey_app(profile, checkpoint_path=checkpoint_path)
