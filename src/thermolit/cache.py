@@ -43,11 +43,20 @@ class ResultCache:
         return f"{kind}:{hashlib.sha1(blob.encode('utf-8')).hexdigest()}"
 
     def get(self, kind: str, payload: Any) -> Optional[Any]:
+        key = self.make_key(kind, payload)
         with self._lock:
-            row = self.conn.execute(
-                "SELECT v FROM cache WHERE k=?", (self.make_key(kind, payload),)
-            ).fetchone()
-        return json.loads(row[0]) if row else None
+            row = self.conn.execute("SELECT v FROM cache WHERE k=?", (key,)).fetchone()
+            if row is None:
+                return None
+            try:
+                return json.loads(row[0])
+            except (TypeError, json.JSONDecodeError):
+                # A cache entry is an optimization. Drop a damaged row and
+                # let the caller recompute instead of turning it into a job
+                # failure.
+                self.conn.execute("DELETE FROM cache WHERE k=?", (key,))
+                self.conn.commit()
+                return None
 
     def set(self, kind: str, payload: Any, value: Any) -> None:
         blob = json.dumps(value, ensure_ascii=False)

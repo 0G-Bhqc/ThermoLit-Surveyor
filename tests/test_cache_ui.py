@@ -1,5 +1,7 @@
 """结果缓存与 Gradio 界面格式化的离线测试。"""
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
 from thermolit.cache import ResultCache, _CachedLLM, get_global_cache
@@ -19,6 +21,18 @@ class TestResultCache(unittest.TestCase):
         # json.dumps(sort_keys=True):键序不影响命中
         self.assertEqual(ResultCache.make_key("llm", {"a": 1, "b": 2}),
                          ResultCache.make_key("llm", {"b": 2, "a": 1}))
+
+    def test_corrupt_entry_is_removed_and_treated_as_miss(self):
+        with TemporaryDirectory() as directory:
+            c = ResultCache(str(Path(directory) / "cache.db"))
+            key = ResultCache.make_key("llm", {"p": 2})
+            c.conn.execute("INSERT INTO cache (k, v) VALUES (?, ?)", (key, "{"))
+            c.conn.commit()
+
+            self.assertIsNone(c.get("llm", {"p": 2}))
+            self.assertIsNone(c.get("llm", {"p": 2}))
+            self.assertIsNone(c.conn.execute(
+                "SELECT v FROM cache WHERE k=?", (key,)).fetchone())
 
 
 class _Msg:
