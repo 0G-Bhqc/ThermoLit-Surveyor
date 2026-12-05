@@ -31,6 +31,8 @@ import hashlib
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
+from threading import Lock
 from typing import Any, Dict, List, TypedDict
 
 from langchain_core.messages import HumanMessage
@@ -98,15 +100,17 @@ class UsageTracker:
     """跨节点累计 LLM token 用量(挂在我们自己的调用代理上,不依赖回调机制)。"""
 
     def __init__(self):
+        self._lock = Lock()
         self.input_tokens = 0
         self.output_tokens = 0
         self.requests = 0
 
     def observe(self, message: Any) -> None:
         usage = getattr(message, "usage_metadata", None) or {}
-        self.input_tokens += int(usage.get("input_tokens") or 0)
-        self.output_tokens += int(usage.get("output_tokens") or 0)
-        self.requests += 1
+        with self._lock:
+            self.input_tokens += int(usage.get("input_tokens") or 0)
+            self.output_tokens += int(usage.get("output_tokens") or 0)
+            self.requests += 1
 
     def as_dict(self) -> dict:
         return {"input_tokens": self.input_tokens,
@@ -128,8 +132,14 @@ class _TrackingLLM:
         return res
 
 
-_active_tracker: UsageTracker | None = None
-_cache_stats: Dict[str, int] = {"llm_cache_hits": 0, "llm_cache_misses": 0}
+class _RunStats(dict):
+    def __init__(self):
+        super().__init__(llm_cache_hits=0, llm_cache_misses=0)
+        self.lock = Lock()
+
+
+_active_tracker = ContextVar("thermolit_tracker", default=None)
+_cache_stats = ContextVar("thermolit_cache_stats", default=None)
 
 
 def get_adapter() -> SciverseAdapter:
@@ -148,11 +158,19 @@ def _make_llm() -> Any:
         temperature=LLM_TEMPERATURE,
     )
     llm: Any = base
-    if _active_tracker is not None:
-        llm = _TrackingLLM(base, _active_tracker)
+    tracker = _active_tracker.get()
+    if tracker is not None:
+        llm = _TrackingLLM(base, tracker)
     cache = get_global_cache()
     if cache is not None:
-        llm = _CachedLLM(llm, cache, LLM_MODEL, _cache_stats)
+        from urllib.parse import urlsplit
+        endpoint = urlsplit(LLM_BASE_URL)
+        # Never put credentials or query parameters in the cache identity.
+        safe_endpoint = (endpoint.scheme, endpoint.hostname, endpoint.port, endpoint.path)
+        llm = _CachedLLM(llm, cache, LLM_MODEL, _cache_stats.get(), identity={
+            "provider": "ChatOpenAI", "endpoint": safe_endpoint,
+            "temperature": LLM_TEMPERATURE,
+        })
     return llm
 
 
@@ -306,7 +324,11 @@ def build_survey_app(profile: DomainProfile | None = None,
         start = time.time()
         audits = state.get("pass1_audit", [])
         material = state.get("material_system") or state["initial_query"]
-        n = state.get("num_followup") or NUM_FOLLOWUP_QUERIES
+        n = state.get("num_followup", NUM_FOLLOWUP_QUERIES)
+        if n == 0:
+            metrics = dict(state.get("metrics", {}))
+            metrics.update(refine_time=time.time() - start)
+            return {"followup_queries": [], "metrics": metrics}
 
         gaps = profile.aggregate_missing(audits)
         gap_lines = [f"- {param} missing in {count} record(s) "
@@ -542,19 +564,29 @@ def run_agent(query: str = "Bi2Te3 thermoelectric figure of merit zT Seebeck con
     check_dois:     调研结束后把全部 DOI 比对 doi.org 注册库(免费),假 DOI 点名;
     checkpoint_path: 提供 Sqlite 路径则启用断点续跑(thread_id 由 query+profile 派生)。
     """
-    global _active_tracker
     profile = profile or THERMOELECTRIC_PROFILE
-    _cache_stats.update(llm_cache_hits=0, llm_cache_misses=0)
+    resolved_top_k = SEARCH_TOP_K if top_k is None else top_k
+    resolved_followup = NUM_FOLLOWUP_QUERIES if num_followup is None else num_followup
+    for name, value, lower, upper in (
+        ("top_k", resolved_top_k, 1, 20),
+        ("num_followup", resolved_followup, 0, 8),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{name} 必须是整数")
+        if not lower <= value <= upper:
+            raise ValueError(f"{name} 必须在 [{lower}, {upper}]")
+    stats = _RunStats()
     initial_state = {
         "initial_query": query,
         "material_system": query,
-        "search_top_k": top_k or SEARCH_TOP_K,
-        "num_followup": num_followup or NUM_FOLLOWUP_QUERIES,
+        "search_top_k": resolved_top_k,
+        "num_followup": resolved_followup,
         "metrics": {},
     }
     app = build_survey_app(profile, checkpoint_path=checkpoint_path)
     tracker = UsageTracker()
-    _active_tracker = tracker
+    tracker_token = _active_tracker.set(tracker)
+    stats_token = _cache_stats.set(stats)
     start_total = time.time()
     try:
         if checkpoint_path:
@@ -565,11 +597,12 @@ def run_agent(query: str = "Bi2Te3 thermoelectric figure of merit zT Seebeck con
         else:
             final_state = app.invoke(initial_state)
     finally:
-        _active_tracker = None
+        _active_tracker.reset(tracker_token)
+        _cache_stats.reset(stats_token)
     final_state["metrics"]["total_pipeline_duration"] = time.time() - start_total
     final_state["metrics"]["profile"] = profile.name
     final_state["metrics"]["llm_usage"] = tracker.as_dict()
-    final_state["metrics"]["llm_cache"] = dict(_cache_stats)
+    final_state["metrics"]["llm_cache"] = dict(stats)
 
     # DOI 注册库核验(证据链最后一道闸;免费 API,无需 key)
     start = time.time()

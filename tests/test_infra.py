@@ -1,5 +1,6 @@
 """token 计量代理、docx 导出、断点续跑、FastAPI 服务的离线测试。"""
 import json
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -73,7 +74,9 @@ class TestExportDocx(unittest.TestCase):
         from docx import Document
 
         from thermolit.export import report_to_docx
-        out = report_to_docx(self.REPORT, "eval/results/test_export.docx",
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        out = report_to_docx(self.REPORT, str(Path(directory.name) / "test_export.docx"),
                              title="冒烟导出")
         self.assertTrue(out.exists())
         doc = Document(str(out))
@@ -84,7 +87,6 @@ class TestExportDocx(unittest.TestCase):
         # 表格:表头 + 1 行数据
         self.assertEqual(len(doc.tables[0].rows), 2)
         self.assertEqual(doc.tables[0].rows[1].cells[0].text, "1")
-        out.unlink()
 
 
 # ---------------------------------------------------------------- 断点续跑

@@ -19,6 +19,7 @@ import hashlib
 import json
 import sqlite3
 import threading
+import uuid
 from typing import Any, Dict, Optional
 
 
@@ -42,11 +43,20 @@ class ResultCache:
         return f"{kind}:{hashlib.sha1(blob.encode('utf-8')).hexdigest()}"
 
     def get(self, kind: str, payload: Any) -> Optional[Any]:
+        key = self.make_key(kind, payload)
         with self._lock:
-            row = self.conn.execute(
-                "SELECT v FROM cache WHERE k=?", (self.make_key(kind, payload),)
-            ).fetchone()
-        return json.loads(row[0]) if row else None
+            row = self.conn.execute("SELECT v FROM cache WHERE k=?", (key,)).fetchone()
+            if row is None:
+                return None
+            try:
+                return json.loads(row[0])
+            except (TypeError, json.JSONDecodeError):
+                # A cache entry is an optimization. Drop a damaged row and
+                # let the caller recompute instead of turning it into a job
+                # failure.
+                self.conn.execute("DELETE FROM cache WHERE k=?", (key,))
+                self.conn.commit()
+                return None
 
     def set(self, kind: str, payload: Any, value: Any) -> None:
         blob = json.dumps(value, ensure_ascii=False)
@@ -66,6 +76,7 @@ class ResultCache:
 
 _global_cache: Optional[ResultCache] = None
 _global_cache_path: Optional[str] = None
+_global_cache_lock = threading.Lock()
 
 
 def get_global_cache() -> Optional[ResultCache]:
@@ -75,34 +86,46 @@ def get_global_cache() -> Optional[ResultCache]:
 
     if not THERMOLIT_CACHE:
         return None
-    if _global_cache is None or _global_cache_path != THERMOLIT_CACHE:
-        _global_cache = ResultCache(THERMOLIT_CACHE)
-        _global_cache_path = THERMOLIT_CACHE
-    return _global_cache
+    with _global_cache_lock:
+        if _global_cache is None or _global_cache_path != THERMOLIT_CACHE:
+            _global_cache = ResultCache(THERMOLIT_CACHE)
+            _global_cache_path = THERMOLIT_CACHE
+        return _global_cache
 
 
 class _CachedLLM:
     """invoke 代理:命中缓存直接返回,未命中调用内层并回填(只缓存文本)。"""
 
     def __init__(self, inner: Any, cache: ResultCache, model: str,
-                 stats: Optional[Dict[str, int]] = None):
+                 stats: Optional[Dict[str, int]] = None, *, identity: Optional[dict] = None):
         self._inner = inner
         self._cache = cache
         self._model = model
+        # Without an explicit backend identity, avoid cross-instance cache reuse.
+        self._identity = identity if identity is not None else {"instance": uuid.uuid4().hex}
+        self._stats_lock = getattr(stats, "lock", threading.Lock())
         self._stats = stats if stats is not None else {"llm_cache_hits": 0,
                                                        "llm_cache_misses": 0}
 
     def invoke(self, messages, **kwargs):
-        payload = {"model": self._model, "prompt": messages[0].content}
+        def serialize(message):
+            if hasattr(message, "model_dump"):
+                return message.model_dump(mode="json")
+            return {"type": getattr(message, "type", type(message).__name__),
+                    "content": message.content}
+        payload = {"version": 2, "model": self._model, "identity": self._identity,
+                   "messages": [serialize(message) for message in messages], "kwargs": kwargs}
         hit = self._cache.get("llm", payload)
         if hit is not None:
-            self._stats["llm_cache_hits"] += 1
+            with self._stats_lock:
+                self._stats["llm_cache_hits"] += 1
 
             class _Cached:  # 最小消息 duck-type:节点只用 .content
                 content = hit
 
             return _Cached()
-        self._stats["llm_cache_misses"] += 1
+        with self._stats_lock:
+            self._stats["llm_cache_misses"] += 1
         res = self._inner.invoke(messages, **kwargs)
         self._cache.set("llm", payload, res.content)
         return res
