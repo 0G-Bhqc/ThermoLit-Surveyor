@@ -6,9 +6,28 @@
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-green.svg)](https://www.python.org/)
 
+> **AI4S tool family / AI for Science 工具族**: this repo is part of a "deterministic
+> verification" line — [fieldmate](https://github.com/0G-Bhqc/fieldmate) (physics
+> guardrails for agents) · [ResidueTrace](https://github.com/0G-Bhqc/ResidueTrace)
+> (evidence auditing) · [pfdenoise](https://github.com/0G-Bhqc/pfdenoise)
+> (physics-prior denoising benchmark) · ThermoLit-Surveyor (this research-loop agent).
+
 **ThermoLit-Surveyor** is a gap-driven, physics-constrained agent **framework covering the research loop after the survey**: literature survey → structured falsifiable hypotheses → experiment design → **deterministic verification of experimental results** → next-round gap targeting. Between every stage sits a **deterministic domain audit layer**: numbers are computed by code, traceable to a DOI, and testable offline. Domain knowledge is pluggable via `DomainProfile`; the first profile is **thermoelectric transport** (Seebeck / σ / κ / zT).
 
-**Why it is different**: generic DeepResearch agents stop at a written report, and let the LLM freely generate its numbers — unauditable. ThermoLit-Surveyor (1) computes `κ_e = L·σ·T` (Wiedemann-Franz, Seebeck-adaptive Lorenz number), `κ_l = κ_tot − κ_e`, and `zT_calc = S²σT/κ` in deterministic code and injects this *Physics Audit Table* as the single numeric ground truth; (2) turns "H1–H5 hypotheses" into **structured objects** (canonical SI variables + numeric thresholds) that a program can verify; (3) closes the loop: after the lab runs, `thermolit --verify` programmatically judges each hypothesis and refluxes missing variables into the next survey's gap queries.
+[Quickstart](#-quickstart-guide) · [Architecture](#-key-architecture--highlights) · [Tests](#-running-tests) · [Evaluation](eval/README.md) · [Roadmap](ROADMAP.md)
+
+```mermaid
+flowchart LR
+    A[Search literature] --> B[Extract measurements]
+    B --> C[Parse units and audit physics]
+    C --> D[Identify gaps]
+    D --> E[Targeted search]
+    E --> F[Hypotheses and experiment design]
+    F --> G[Verify measured results]
+    G --> D
+```
+
+The audit computes `κ_e = L·σ·T`, `κ_l = κ_tot − κ_e`, and `zT_calc = S²σT/κ` from parsed measurements. Hypotheses carry SI variables and thresholds for programmatic verification after experiments. The current formal gold evaluation has a record awaiting review; see the [evaluation notes](eval/README.md).
 
 > **适用边界 / Where it applies**: which research domains, task types and evidence types
 > this workflow covers — and where it should NOT be used — see
@@ -200,6 +219,15 @@ On 2026-11-12, the local Python 3.12 run completed 137 tests: 136 passed and
 the real API integration test was skipped because `SCIVERSE_TOKEN` was not
 configured. The historical formal gold file currently fails validation because
 one record remains under review; see [evaluation notes](eval/README.md).
+
+On 2026-12-05, the local Python 3.12 run (`unittest discover -s tests`,
+Windows, fresh venv with `.[dev,export,server,checkpoint]` deps) completed
+140 tests: 138 passed, 1 error and 1 skipped. The single error is
+`test_cache_ui.test_corrupt_entry_is_removed_and_treated_as_miss`, which does
+not close its sqlite connection, so the Windows-only `TemporaryDirectory`
+cleanup fails with `PermissionError` (WinError 32); the suite passes on the
+Linux CI. The real API integration test was skipped for lack of
+`SCIVERSE_TOKEN`. `ruff check src tests eval` passed with no findings.
 
 ---
 
