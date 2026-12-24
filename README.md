@@ -109,6 +109,15 @@ pip install -e ".[dev]"       # editable; on Windows with non-ASCII paths use: p
 python -m unittest discover -s tests -v   # offline test suite, no API keys needed
 ```
 
+> **Dependency source of truth**: `pyproject.toml` declares dependencies and extras and is what
+> every automated path actually uses — CI (`pip install -e ".[dev,export,server,checkpoint]"`),
+> the `Dockerfile` (`pip install ".[server,export,checkpoint]"`) and all docs. `requirements.txt`
+> is only a compatibility shim (a single `.` line) for people who type
+> `pip install -r requirements.txt`; it carries no pins of its own. `uv.lock` is the uv-resolved
+> lockfile (editable source `.`, same pins as `pyproject.toml`) committed for reproducible
+> resolution, but no CI job, Docker build or doc reads it today. If the three ever disagree,
+> `pyproject.toml` wins and the lock is regenerated with `uv lock`.
+
 ### 2. Environment Credentials Setup
 
 Copy `.env.example` to `.env` (auto-loaded via python-dotenv) or export environment variables directly:
@@ -166,40 +175,20 @@ thermolit --verify results.json            # results.json: {"measurements": {"S"
 
 ---
 
-## 🆕 What's New in 0.3.0 (the research loop after the survey)
+## 🆕 What's New
 
-- **`hypothesize` node**: the audit table feeds *structured falsifiable hypotheses* —
-  every criterion must be a canonical SI variable + numeric threshold (+ optional temperature),
-  validated deterministically (`hypothesis.normalize_hypotheses`): hallucinated variables,
-  non-numeric thresholds and criterion-less "hypotheses" are rejected; DOIs outside the
-  audit table are tagged.
-- **`design_experiments` node**: hypotheses → experiment matrix, deterministically checked
-  (measurement targets must be canonical variables; hypothesis refs must exist).
-- **Deterministic verification**: `evaluate_hypotheses` derives PF / zT / κ components from
-  measured SI values, judges every criterion in code, and refluxes missing variables into
-  next-round survey gap queries (`missing_to_gap_queries`) — the loop closes.
-- New CLI mode `thermolit --verify results.json`; survey JSON output now carries
-  `hypotheses` / `experiment_plan` ready for verification. Workflow: 8 → **10 nodes**.
+**Latest release: 0.6.1** (`pyproject.toml`). Version history has a single source of truth —
+[CHANGELOG.md](CHANGELOG.md) (Keep a Changelog, 0.6.1 → 0.1.0). This README deliberately keeps
+no per-version notes of its own, so it cannot drift from the changelog again.
 
----
+Coarse pointers only (details, dates and test counts live in the changelog):
 
-## 🆕 What's New in 0.2.0 (Physics constraints now actually computed)
-
-- **Deterministic physics audit**: new `physics.py` computes the Wiedemann-Franz decoupling
-  (`κ_e = L·σ·T` with a Seebeck-adaptive Lorenz number), `κ_l = κ_tot − κ_e`, and
-  `zT_calc = S²σT/κ` in code. It flags negative `κ_l`, >30% mismatch between reported and
-  computed zT, and sub-amorphous `κ_l`. The synthesized report must treat the
-  programmatically generated *Physics Audit Table* as the single source of numeric truth.
-- **Data-driven gap retrieval**: missing parameters are now detected by unit parsing and
-  field validation (not by LLM self-assessment); follow-up queries are generated from real
-  gaps, and the material system is auto-voted from extractions (Bi2Te3 hardcoding removed).
-- **Robustness**: automatic `.env` loading, fence-aware JSON parsing, extraction errors kept
-  separate from clean records, paper deduplication across passes, parallel extraction,
-  exponential-backoff retries, new CLI flags `--top_k/--followup/--log_level`.
-- **Open-source scaffold**: src layout, hatchling packaging, `thermolit` console script,
-  GitHub Actions CI (offline tests on py3.11/3.12), golden-set evaluation harness,
-  30 tests (unit + offline end-to-end with monkeypatched LLM/adapter, no API keys needed).
-  See [ROADMAP.md](ROADMAP.md) for the full project plan.
+- **0.6.x** — real-world calibration: async-compatible Sciverse adapter, Crossref title→DOI
+  resolution, per-field temperature awareness, cited-excerpt containment checks, numeric-density
+  retrieval ranking.
+- **0.3.0** — the research loop after the survey: `hypothesize` → `design_experiments` →
+  deterministic `thermolit --verify` (workflow 8 → 10 nodes).
+- **0.2.0** — deterministic physics audit engine, `DomainProfile` plugins, data-driven gap retrieval.
 
 Workflow: pass1_search → pass1_extract → **pass1_audit** → query_refine → pass2_search → pass2_extract → **pass2_audit** → **hypothesize** → **design_experiments** → synthesize
 (then, after the lab runs: `thermolit --verify` closes the loop)
