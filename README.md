@@ -3,8 +3,12 @@
 **English** | [中文文档](README_ZH.md)
 
 [![CI](https://github.com/0G-Bhqc/ThermoLit-Surveyor/actions/workflows/ci.yml/badge.svg)](https://github.com/0G-Bhqc/ThermoLit-Surveyor/actions/workflows/ci.yml)
+[![Docs](https://github.com/0G-Bhqc/ThermoLit-Surveyor/actions/workflows/docs.yml/badge.svg)](https://github.com/0G-Bhqc/ThermoLit-Surveyor/actions/workflows/docs.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-green.svg)](https://www.python.org/)
+[![Code of conduct](https://img.shields.io/badge/Code%20of%20Conduct-Contributor%20Covenant-ff69b4.svg)](.github/CODE_OF_CONDUCT.md)
+[![Contributing](https://img.shields.io/badge/Contributing-Welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![Security](https://img.shields.io/badge/Security-Policy-blue.svg)](SECURITY.md)
 
 > **AI4S tool family / AI for Science 工具族**: this repo is part of a "deterministic
 > verification" line — [fieldmate](https://github.com/0G-Bhqc/fieldmate) (physics
@@ -219,6 +223,14 @@ Linux CI. The real API integration test was skipped for lack of
 `SCIVERSE_TOKEN`. `ruff check src tests eval` passed with no findings.
 
 ---
+
+## Community and support
+
+- Bugs, feature proposals, and usage questions: [GitHub Issues](https://github.com/0G-Bhqc/ThermoLit-Surveyor/issues)
+- Development setup, test expectations, and PR structure: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Private vulnerability reports: [SECURITY.md](SECURITY.md)
+- Community behavior: [CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md)
+- Never post API tokens, private literature collections, or sensitive server configuration in public issues.
 
 ## 📜 License
 

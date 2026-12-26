@@ -3,8 +3,12 @@
 [English Version](README.md) | **中文文档**
 
 [![CI](https://github.com/0G-Bhqc/ThermoLit-Surveyor/actions/workflows/ci.yml/badge.svg)](https://github.com/0G-Bhqc/ThermoLit-Surveyor/actions/workflows/ci.yml)
+[![Docs](https://github.com/0G-Bhqc/ThermoLit-Surveyor/actions/workflows/docs.yml/badge.svg)](https://github.com/0G-Bhqc/ThermoLit-Surveyor/actions/workflows/docs.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-green.svg)](https://www.python.org/)
+[![Code of conduct](https://img.shields.io/badge/Code%20of%20Conduct-Contributor%20Covenant-ff69b4.svg)](.github/CODE_OF_CONDUCT.md)
+[![Contributing](https://img.shields.io/badge/Contributing-Welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![Security](https://img.shields.io/badge/Security-Policy-blue.svg)](SECURITY.md)
 
 **ThermoLit-Surveyor** 是一个覆盖**调研之后研究闭环**的"缺口驱动、物理约束"智能体框架:
 文献调研 → 结构化可证伪假说 → 实验方案设计 → **实验结果程序化回验** → 生成新一轮缺口。
@@ -209,6 +213,14 @@ python -m unittest discover -s tests -v    # 等价: python test_agent.py
 ```
 
 ---
+
+## 社区与支持
+
+- 缺陷、功能建议与使用问题：[GitHub Issues](https://github.com/0G-Bhqc/ThermoLit-Surveyor/issues)
+- 开发环境、测试要求与 PR 结构：[CONTRIBUTING.md](CONTRIBUTING.md)
+- 私密漏洞报告：[SECURITY.md](SECURITY.md)
+- 社区行为准则：[CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md)
+- 不要在公开 issue 中发布 API token、私有文献集合或敏感服务器配置。
 
 ## 📜 开源协议
 
