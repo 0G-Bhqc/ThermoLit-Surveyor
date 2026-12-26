@@ -1,227 +1,167 @@
-# ThermoLit-Surveyor: 物理约束的研究闭环智能体框架
+# ThermoLit-Surveyor
 
-[English Version](README.md) | **中文文档**
+**把文献调研变成可审计的假说、实验方案，以及对实测结果的确定性回验。**
+
+ThermoLit-Surveyor 是一个缺口驱动的物理科学研究闭环智能体框架。首个领域插件覆盖**热电输运**（Seebeck 系数、电导率、热导率与 zT）。文本中的数值被解析为 SI 单位并由代码审计；假说判定由声明的变量与阈值计算，而不是交给语言模型自由生成。
+
+[离线回放](#离线回放) · [真实调研](#真实调研) · [工作流程](#闭环如何工作) · [成熟度](#证据与成熟度) · [边界](#边界与非声明) · [English](README.md)
 
 [![CI](https://github.com/0G-Bhqc/ThermoLit-Surveyor/actions/workflows/ci.yml/badge.svg)](https://github.com/0G-Bhqc/ThermoLit-Surveyor/actions/workflows/ci.yml)
-[![Docs](https://github.com/0G-Bhqc/ThermoLit-Surveyor/actions/workflows/docs.yml/badge.svg)](https://github.com/0G-Bhqc/ThermoLit-Surveyor/actions/workflows/docs.yml)
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
-[![Python](https://img.shields.io/badge/Python-3.11%2B-green.svg)](https://www.python.org/)
-[![Code of conduct](https://img.shields.io/badge/Code%20of%20Conduct-Contributor%20Covenant-ff69b4.svg)](.github/CODE_OF_CONDUCT.md)
-[![Contributing](https://img.shields.io/badge/Contributing-Welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Security](https://img.shields.io/badge/Security-Policy-blue.svg)](SECURITY.md)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-green.svg)](https://www.python.org/)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**ThermoLit-Surveyor** 是一个覆盖**调研之后研究闭环**的"缺口驱动、物理约束"智能体框架:
-文献调研 → 结构化可证伪假说 → 实验方案设计 → **实验结果程序化回验** → 生成新一轮缺口。
-每个环节之间都有**确定性领域审计层**:数值由程序计算、可溯源到 DOI、可离线测试。
-领域知识通过 `DomainProfile` 插件接入;首个 profile 为**热电输运**(Seebeck / σ / κ / zT)。
-
-**为什么不同**:通用 DeepResearch 智能体止步于一份报告,且数值由 LLM 自由生成、无法审计。
-ThermoLit-Surveyor:(1) 在代码中确定性地计算 `κ_e = L·σ·T`、`κ_l = κ_tot − κ_e`、
-`zT_calc = S²σT/κ`,并把程序生成的《Physics Audit Table》作为合成的唯一数值基准;
-(2) 把"H1~H5 假说"变成**结构化对象**(规范 SI 变量 + 数值阈值),程序可以直接回验;
-(3) 闭环:实验完成后 `thermolit --verify` 逐条程序化判定假说,缺失变量自动回流为
-下一轮调研的定向缺口。
-
-> **适用边界**:哪些科研领域/任务类型/证据类型适用、哪些不适用——见
-> [适用边界与定位](docs/boundaries.md)(含科研领域清单、框架对比与真实案例)。
-
----
-
-## 🌟 核心架构与技术亮点
-
-1. **确定性物理审计层(核心创新)**:
-   - 带单位文本解析(µV/K、S/cm、mΩ·cm、mW/cmK、×10⁵ …)→ SI 值,纯函数、全单元测试;
-   - Wiedemann-Franz 解耦与 zT 一致性**在代码中计算而非提示词口算**;
-     自动标记 `κ_l < 0`、zT 偏差 > 30%、κ_l 低于非晶下限;
-   - 报告必须以程序生成的《Physics Audit Table》为唯一数值真相。
-
-2. **解析器驱动的缺口闭环(2-Pass 检索)**:
-   - **Pass 1(广域)**:Sciverse API 检索 2500万+ 全文段落;
-   - **缺口识别是数据驱动的**:缺失参数 = 单位解析失败/字段缺失的确定性产物,不是 LLM 自评;
-   - **Pass 2(定向)**:由真实缺口列表生成补查查询,形成 抽取→解析→缺口→检索→再抽取 闭环。
-
-3. **研究闭环:调研之后的环节(0.3.0 新增)**:
-   - **结构化可证伪假说**:判据必须是 规范 SI 变量 + 数值阈值(+可选温度条件),
-     由代码归一校验——幻觉变量、非数值阈值、无判据"假说"一律剔除;
-   - **实验方案设计**:样品矩阵 + 每次测量的目标变量(规范变量)与温度区间,
-     由代码校验测量目标与假说引用;
-   - **确定性回验**:实验测得值(SI)→ 派生变量 → 逐判据程序判定
-     supported / refuted / inconclusive;缺失变量回流为下一轮调研缺口。
-
-4. **可插拔 DomainProfile 架构**:
-   - 一个 profile = 抽取 schema + 审计引擎 + 审计表渲染 + 缺口提示 + 假说/实验指令 + 合成指令;
-   - LangGraph 编排(`graph.py`)领域无关;新增领域(超导、锂电、催化)零改动编排层。
-
-5. **可靠性是特性**:
-   - 40+ 离线测试:整个智能体(图编排、假说、实验方案)可用假 LLM/假适配器端到端运行
-     ——**无需任何 API key**,CI 友好;
-   - 金标评测体系(字段召回率/数值误差/编造率),见 `eval/`;
-   - 假说判定(supported/refuted/inconclusive)永远由代码给出,不由 LLM 自评。
-
----
-
-## 📁 项目目录结构
-
-```
-├── src/thermolit/                      # 核心包
-│   ├── config.py                       # 配置(python-dotenv 加载 .env)与调优项
-│   ├── json_utils.py                   # 围栏感知 JSON 提取 + 重试
-│   ├── schemas.py                      # Pydantic 抽取契约(校验失败回喂重试)
-│   ├── physics.py                      # 热电物理引擎(单位解析、WF 解耦、zT 审计)
-│   ├── hypothesis.py                   # 结构化可证伪假说 + 确定性回验引擎
-│   ├── doi.py                          # DOI 注册库核验(doi.org handle API)
-│   ├── adapter.py                      # Sciverse 检索适配(惰性客户端、重试、去重)
-│   ├── graph.py                        # 领域无关的 LangGraph 编排(10 节点)
-│   ├── export.py                       # Markdown 报告 → docx
-│   ├── api.py                          # FastAPI 服务(POST /survey + GET /jobs)
-│   ├── cli.py                          # `thermolit` CLI(--profile/--verify/--checkpoint/--export_docx)
-│   └── profiles/                       # DomainProfile 领域插件
-│       ├── base.py                     #   接口 + 通用行为
-│       └── thermoelectric.py           #   首个 profile(热电输运研究闭环)
-├── tests/                              # 离线测试套件(无需 API key)
-├── eval/                               # 金标评测 + 真实模型烟雾测试(--live/--replay)
-├── .github/workflows/ci.yml            # CI:ruff + 离线测试(py3.11/3.12 矩阵)
-├── pyproject.toml                      # 打包 + 命令行入口 + extras(server/export/checkpoint)
-├── Dockerfile                          # docker run 即起 FastAPI 服务
-├── ROADMAP.md / CHANGELOG.md / CONTRIBUTING.md
-├── run_survey.py / test_agent.py       # 薄兼容入口
-└── .env.example                        # 凭证模板(自动加载 .env)
+```text
+文献 → 结构化抽取 → 确定性物理审计 → 缺口定向检索
+ ↑                                                    ↓
+ └──── 实测结果回验 ← 可证伪假说 ← 实验方案设计
 ```
 
-以 API 服务运行:
+审计层在代码中计算 `κ_e = L·σ·T`、`κ_l = κ_tot − κ_e`、`zT_calc = S²σT/κ` 等关系。假说被表示为包含规范 SI 变量和数值阈值的结构化对象，因此后续测量可以得到 `supported`、`refuted` 或 `inconclusive`。
 
-```bash
-pip install ".[server]"
-uvicorn thermolit.api:app --port 8000          # 或: docker build -t thermolit . && docker run -p 8000:8000 thermolit
-curl -X POST localhost:8000/survey -H "content-type: application/json" -d '{"query": "PbTe zT decoupling"}'
-```
+## 离线回放
 
----
-
-## 🚀 快速上手
-
-### 1. 安装
-
-确保 Python 3.11+,克隆并安装:
+要求 Python 3.11+ 及项目依赖。回放使用仓库内的合成抽取记录，**不需要 API key、网络、模型调用或付费服务**。
 
 ```bash
 git clone https://github.com/0G-Bhqc/ThermoLit-Surveyor.git
 cd ThermoLit-Surveyor
-pip install -e ".[dev]"    # Windows 路径含中文时改用: pip install ".[dev]"
-python -m unittest discover -s tests -v   # 离线测试,无需 API key
+python -m pip install -e ".[dev]"
+python -I -B eval/real_model_smoke.py --out ../thermolit-smoke-out
 ```
 
-### 2. 环境变量与秘钥配置
+终端会显示 replay 模式与阶段计数，最终输出 `[smoke] PASS`。产物目录包含：
 
-复制 `.env.example` 为 `.env`(python-dotenv 自动加载),或直接设置环境变量:
-
-```bash
-# Linux/macOS
-export SCIVERSE_TOKEN="您的_sciverse_token"
-export DEEPSEEK_API_KEY="您的_deepseek_api_key"
-
-# Windows (PowerShell)
-$env:SCIVERSE_TOKEN="您的_sciverse_token"
-$env:DEEPSEEK_API_KEY="您的_deepseek_api_key"
+```text
+../thermolit-smoke-out/
+├── report.md          # 调研报告与实验方案
+├── audit_table.md     # 程序计算的物理审计表
+└── smoke_<timestamp>.json
 ```
 
-> **提示**:注册 [Sciverse API](https://sciverse.opendatalab.com) 获取 Token;DeepSeek
-> 或任意 OpenAI 兼容端点均可,通过 `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` 切换。
+回放验证的是编排与报告链路，**不代表**真实检索质量或科学结论已经成立。
 
-### 3. 运行文献调研 Agent
-
-运行默认的热电输运解耦与 Gap 调研工作流:
+运行离线测试：
 
 ```bash
-thermolit                                  # 等价: python run_survey.py
+python -m unittest discover -s tests -v
 ```
 
-自定义调研主题:
+## 真实调研
+
+真实模式需要 Sciverse Token 与 OpenAI 兼容的模型端点，会产生 API 费用；查询规模、模型和检索设置决定运行时间与成本。
 
 ```bash
+export SCIVERSE_TOKEN="your_sciverse_token"       # PowerShell: $env:SCIVERSE_TOKEN="..."
+export DEEPSEEK_API_KEY="your_api_key"            # PowerShell: $env:DEEPSEEK_API_KEY="..."
 thermolit --query "PbTe thermoelectric lattice thermal conductivity phonon scattering" \
-          --output_report "pbte_survey_report.md"
+  --output_report "pbte_survey_report.md"
 ```
 
-作为 Python 库调用:
+项目自动加载 `.env`，配置项见 `.env.example`。请直接从 [Sciverse](https://sciverse.opendatalab.com) 与模型服务商获取凭证；可通过 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL` 切换 OpenAI 兼容端点。
+
+### 回验实测结果
+
+实验完成后，提供 SI 测量值和该次运行产生的假说：
+
+```bash
+thermolit --verify measurements.json \
+  --hypotheses ../thermolit-smoke-out/smoke_<timestamp>.json \
+  --verify-output ../thermolit-smoke-out/verification.json
+```
+
+`measurements.json` 格式为 `{"measurements": {"S": ..., "sigma": ..., "kappa": ..., "T_K": ...}}`。命令把 `evaluations`、`next_gap_queries` 和接受的测量值写入 JSON；默认拒绝覆盖已有输出，只有显式 `--force` 才替换。回验结论只对输入的测量与假说定义负责。
+
+## 闭环如何工作
+
+| 阶段 | 确定性职责 |
+|---|---|
+| 抽取 | 按领域 schema 校验结构化记录 |
+| 审计 | 解析单位、归一为 SI、计算派生量、标记矛盾 |
+| 缺口定位 | 根据缺失或解析失败字段生成补查查询 |
+| 假说 | 拒绝变量、阈值或判据不合格的条目 |
+| 实验设计 | 检查测量目标与假说引用 |
+| 回验 | 用实测 SI 值逐条评估声明判据 |
+| 合成 | 让报告叙述以程序生成的审计表为数值基准 |
+
+领域知识通过 `DomainProfile` 接入，包括抽取 schema、审计引擎、表格渲染、缺口提示与合成指令。LangGraph 编排层与领域无关；新增领域仍需要独立的物理规则、数据与测试。
+
+Python 入口：
 
 ```python
 from thermolit import run_agent, evaluate_hypotheses, THERMOELECTRIC_PROFILE
 
 state = run_agent("PbTe thermoelectric zT decoupling", profile=THERMOELECTRIC_PROFILE)
-print(state["audit_table_md"])      # 程序计算的审计表
-print(state["hypotheses"])          # 结构化可证伪假说(SI 变量 + 阈值)
-print(state["experiment_plan"])     # 实验方案,测量目标为规范变量
-print(state["deep_gap_report"])     # 数值有据可查的调研报告
-
-# 实验完成后:用测量值(SI)程序化回验
-verdicts = evaluate_hypotheses(state["hypotheses"], {
-    "S": -1.8e-4, "sigma": 1.2e5, "kappa": 1.3, "T_K": 350})
-# -> [{"id": "H1", "status": "supported" | "refuted" | "inconclusive", ...}]
+print(state["audit_table_md"])
+print(state["hypotheses"])
+print(state["experiment_plan"])
 ```
 
-命令行回验模式(不执行调研):
+## 证据与成熟度
+
+| 能力 | 状态 | 范围 |
+|---|---|---|
+| 单位解析与热电物理审计 | 离线验证 | 纯函数与单元测试 |
+| 合成端到端回放 | 离线验证 | 图编排、假说、方案与报告，无 API 调用 |
+| 假说回验 | 离线验证 | 规范 SI 变量与显式判据 |
+| DomainProfile 扩展点 | 已实现 | 含热电 profile；新领域需另行验证 |
+| 正式金标评测 | **未完成** | sample 为合成数据；一条历史记录待审 |
+| 真实检索 / 模型质量 | 取决于环境 | 需要凭证，不能由离线回放推出 |
+
+当前版本为 **0.6.1**，版本历史以 [CHANGELOG.md](CHANGELOG.md) 为准。历史 Windows 运行记录为 138 通过、1 跳过、1 个 SQLite 临时目录清理错误；这不代表所有环境当前均全绿。
+
+## 边界与非声明
+
+- **研究助手，不是自主科学家。** 不执行实验、不建立因果关系，也不替代领域专家审查。
+- **确定性检查不保证输入正确。** 抽取错误、元数据缺失和不完整的领域模型仍可能产生看似自信的报告。
+- **回放使用合成数据。** 真实文献覆盖与模型行为需要单独评估。
+- **正式评测尚未完成。** 不要把 sample gold 当成已完成基准。
+- **凭证与文献集合属于私有数据。** 不要在公开 issue 中发布 API token、受限全文或敏感服务器配置。
+- 应用到新领域前，请完整阅读[适用边界与定位](docs/boundaries.md)。
+
+## 文档地图
+
+| 文档 | 用途 |
+|---|---|
+| [使用说明](docs/usage.md) | 配置、CLI 与 Python 工作流 |
+| [适用边界](docs/boundaries.md) | 领域、证据类型与非目标 |
+| [评测说明](eval/README.md) | 回放、真实烟雾测试与金标状态 |
+| [评测方法](docs/eval.md) | 指标与评估流程 |
+| [ROADMAP.md](ROADMAP.md) | 后续计划 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 开发与 PR 要求 |
+
+可选服务模式：
 
 ```bash
-thermolit --verify results.json      # results.json: {"measurements": {"S": ..., "sigma": ...}}
-# 输出逐条假说判定 + 把缺失变量回流为下一轮调研的定向缺口
+python -m pip install '.[server]'
+uvicorn thermolit.api:app --port 8000
 ```
 
----
+API 提供 `POST /survey` 与 `GET /jobs`；部署、访问控制与数据权限由运营者负责。
 
-## 🆕 0.3.0 更新(调研之后:研究闭环)
+## 贡献
 
-- **`hypothesize` 节点**:审计表 → **结构化可证伪假说**——判据必须是规范 SI 变量 +
-  数值阈值(+可选温度条件),`hypothesis.normalize_hypotheses` 确定性校验:
-  幻觉变量、非数值阈值、无判据"假说"一律剔除;引用审计表外 DOI 自动打标。
-- **`design_experiments` 节点**:假说 → 实验方案,确定性校验
-  (测量目标必须是规范变量、假说引用必须存在)。
-- **确定性回验**:`evaluate_hypotheses` 从测量 SI 值派生 PF / zT / κ 分量,
-  逐判据代码判定,并把缺失变量经 `missing_to_gap_queries` 回流为下一轮调研缺口——闭环。
-- CLI 新增 `thermolit --verify results.json` 回验模式;调研 JSON 输出新增
-  `hypotheses` / `experiment_plan`(可直接作为回验输入)。工作流 8 → **10 节点**。
+有价值的贡献包括：
 
----
+- 新 `DomainProfile`：schema、审计规则、合成夹具与测试；
+- 可复现的单位解析或物理审计边界案例；
+- 来源清楚、评审状态明确的评测记录；
+- 带离线测试的报告或 CLI 改进。
 
-## 🆕 0.2.0 更新(物理约束真正落地)
+新功能应附带离线覆盖。修改假说语义、回验规则或图契约前，请先开 Issue。
 
-- **确定性物理审计引擎 `physics.py`**:带单位文本解析 → SI → 在代码中真实计算
-  Wiedemann-Franz 解耦(`κ_e = L·σ·T`,Lorenz 数随 |S| 自适应)、`κ_l = κ_tot − κ_e`、
-  `zT_calc = S²σT/κ`;自动标记 `κ_l < 0`、zT 偏差 > 30%、κ_l 低于非晶下限;
-  报告以程序生成的《Physics Audit Table》为唯一数值基准,LLM 不得改写数值。
-- **DomainProfile 插件架构**:领域知识(抽取 schema、审计引擎、缺口提示、合成指令)
-  与 LangGraph 编排解耦,新增领域零改动编排层;首个 profile:`thermoelectric`。
-- **缺口驱动检索闭环**:参数缺口由"单位解析失败/字段缺失"数据驱动判定,
-  定向补查由真实缺口生成,材料体系从抽取结果自动投票,移除 Bi2Te3 硬编码。
-- **健壮性**:`.env` 自动加载、围栏感知 JSON 解析、错误记录与正常记录分离、
-  Pass 1/2 论文去重、并行抽取、指数退避重试、CLI 新增 `--top_k/--followup/--log_level`。
-- **开源工程化**:src 布局、hatchling 打包、`thermolit` 命令行入口、
-  GitHub Actions CI(py3.11/3.12)、金标评测骨架、
-  30 个测试(单元 + 离线端到端,无需任何 API key);详见 [ROADMAP.md](ROADMAP.md)。
+问题与建议：[GitHub Issues](https://github.com/0G-Bhqc/ThermoLit-Surveyor/issues) · 安全：[SECURITY.md](SECURITY.md) · 行为准则：[CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md)
 
-工作流:pass1_search → pass1_extract → **pass1_audit** → query_refine → pass2_search → pass2_extract → **pass2_audit** → **hypothesize** → **design_experiments** → synthesize
-(实验完成后 `thermolit --verify` 回验,闭环)
+## 引用
 
----
-
-## 🧪 单元测试
-
-单元与离线端到端测试无需 API key;配置 `SCIVERSE_TOKEN` 后自动追加真实 API 集成测试:
-
-```bash
-python -m unittest discover -s tests -v    # 等价: python test_agent.py
+```bibtex
+@software{thermolitsurveyor2026,
+  author = {0G-Bhqc},
+  title = {ThermoLit-Surveyor: Physics-Constrained Research-Loop Agent Framework},
+  year = {2026},
+  url = {https://github.com/0G-Bhqc/ThermoLit-Surveyor}
+}
 ```
 
----
+## 开源协议
 
-## 社区与支持
-
-- 缺陷、功能建议与使用问题：[GitHub Issues](https://github.com/0G-Bhqc/ThermoLit-Surveyor/issues)
-- 开发环境、测试要求与 PR 结构：[CONTRIBUTING.md](CONTRIBUTING.md)
-- 私密漏洞报告：[SECURITY.md](SECURITY.md)
-- 社区行为准则：[CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md)
-- 不要在公开 issue 中发布 API token、私有文献集合或敏感服务器配置。
-
-## 📜 开源协议
-
-本项目采用 [Apache-2.0 License](LICENSE) 开源协议。
+本项目采用 [Apache-2.0](LICENSE)。仓库内的回放夹具与 sample gold 为合成教学数据，不再分发第三方论文、图片或受限文献集合。
