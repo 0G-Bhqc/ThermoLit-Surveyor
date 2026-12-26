@@ -1,15 +1,35 @@
 import argparse
 import json
 import logging
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 from thermolit.config import LOG_LEVEL, NUM_FOLLOWUP_QUERIES, SEARCH_TOP_K
-from thermolit.graph import run_agent
 from thermolit.hypothesis import evaluate_hypotheses, missing_to_gap_queries
 from thermolit.profiles.thermoelectric import THERMOELECTRIC_PROFILE
 
 PROFILES = {"thermoelectric": THERMOELECTRIC_PROFILE}
+
+
+def _write_json_atomic(path: Path, payload: dict, *, force: bool = False) -> None:
+    """Publish complete JSON atomically; without force, never replace an existing file."""
+    path = Path(path).absolute()
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        if force:
+            os.replace(temporary, path)
+        else:
+            # A same-directory hard link publishes the finished file atomically and
+            # fails if another process created the destination after our early check.
+            os.link(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def _run_verify(args) -> int:
@@ -42,11 +62,22 @@ def _run_verify(args) -> int:
         print(f"\n[verify] 缺失变量回流为下一轮调研缺口,建议查询: {gaps}")
 
     # 回验报告独立落盘,避免覆盖调研输出(假说来源文件)
-    out_path = f"{Path(args.verify).stem}_verification.json"
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump({"evaluations": evaluations,
-                   "next_gap_queries": gaps,
-                   "measurements": measurements}, f, ensure_ascii=False, indent=2)
+    out_path = Path(args.verify_output or f"{Path(args.verify).stem}_verification.json")
+    if out_path.exists() and not args.force:
+        print(f"[verify] 输出已存在: {out_path};如需覆盖请显式传入 --force", file=sys.stderr)
+        return 2
+
+    payload = {"evaluations": evaluations,
+               "next_gap_queries": gaps,
+               "measurements": measurements}
+    try:
+        _write_json_atomic(out_path, payload, force=args.force)
+    except FileExistsError:
+        print(f"[verify] 输出已存在: {out_path};如需覆盖请显式传入 --force", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"[verify] 无法写入 {out_path}: {exc}", file=sys.stderr)
+        return 1
     print(f"[verify] 回验报告已写入 {out_path}")
     return 0
 
@@ -73,6 +104,12 @@ def main() -> int:
                              "对已有假说做程序化判定(不执行调研)")
     parser.add_argument("--hypotheses", type=str, default=None, metavar="HYP.json",
                         help="回验模式使用的假说文件(默认取 --output_json,即调研输出)")
+    parser.add_argument("--verify_output", "--verify-output", type=str, default=None,
+                        metavar="OUT.json",
+                        help="回验报告输出路径(默认 <results-stem>_verification.json);"
+                             "已存在时拒绝覆盖")
+    parser.add_argument("--force", action="store_true",
+                        help="回验模式下允许覆盖已存在的 --verify_output 输出文件")
     parser.add_argument("--no-doi-check", action="store_true",
                         help="跳过 DOI 注册库核验(默认开启,访问 doi.org)")
     parser.add_argument("--checkpoint", type=str, default=None, metavar="PATH.db",
@@ -87,6 +124,8 @@ def main() -> int:
 
     if args.verify:
         return _run_verify(args)
+
+    from thermolit.graph import run_agent
 
     print(f"[ThermoLit-Surveyor] 开始调研: '{args.query}' "
           f"(profile={args.profile}, top_k={args.top_k}, followup={args.followup}, "
