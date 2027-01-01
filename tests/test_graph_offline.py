@@ -1,6 +1,6 @@
-"""离线端到端图测试:monkeypatch LLM 与检索适配器,验证 LangGraph 全流程连通。
+"""离线端到端图测试:monkeypatch LLM 与检索适配器,验证纯 Python 流水线全流程连通。
 
-不需要任何 API key;需要 langgraph/langchain-openai(核心依赖)。
+不需要任何 API key,零外部依赖。
 在线真实 API 集成测试见本文件末尾(仅在配置 SCIVERSE_TOKEN 时运行)。
 """
 from __future__ import annotations
@@ -111,10 +111,6 @@ class TestGraphOffline(unittest.TestCase):
                                    top_k=1, num_followup=2, check_dois=False)
 
     def test_end_to_end(self):
-        try:
-            from thermolit import graph as proto  # noqa: F401
-        except Exception as e:  # langgraph 等不可用时跳过
-            self.skipTest(f"graph deps unavailable: {e}")
         state = self._run()
         # 全流程产物齐备
         self.assertGreaterEqual(len(state["all_records"]), 2)
@@ -133,7 +129,7 @@ class TestGraphOffline(unittest.TestCase):
         self.assertEqual(state["material_system"], "Bi2Te3")
         # Pass 2 查询包含材料体系(来自抽取投票,而非硬编码)
         self.assertTrue(all("Bi2Te3" in q for q in state["followup_queries"]))
-        # ---- 研究闭环:结构化假说(代码归一校验)----
+        # ---- 结构化假说(代码归一校验)----
         hyps = state["hypotheses"]
         self.assertEqual(len(hyps), 1)
         self.assertEqual(hyps[0]["id"], "H1")
@@ -143,7 +139,7 @@ class TestGraphOffline(unittest.TestCase):
         self.assertTrue(any("magic_var" in w for w in state["hypothesis_warnings"]))
         # 引用审计表之外 DOI 被标记
         self.assertEqual(hyps[0]["unverified_dois"], ["10.9999/bogus"])
-        # ---- 研究闭环:实验方案(代码校验引用与测量目标)----
+        # ---- 实验方案(代码校验引用与测量目标)----
         plan = state["experiment_plan"]
         self.assertEqual([m["target_var"] for m in plan["measurements"]], ["zT"])
         self.assertEqual(plan["hypothesis_refs"], ["H1"])
@@ -160,7 +156,7 @@ class TestGraphOffline(unittest.TestCase):
         self.assertIn("evidence_sentences", state["all_records"][0])
         # DOI 校验被显式跳过
         self.assertTrue(state["doi_check"].get("skipped"))
-        # ---- 闭环出口:实验值回验(SI 测量值 → 代码判定 supported)----
+        # ---- 实验值回验(SI 测量值 → 代码判定 supported)----
         evals = evaluate_hypotheses(hyps, {"S": -1.8e-4, "sigma": 1.2e5,
                                            "kappa": 1.3, "T_K": 350})
         self.assertEqual(evals[0]["status"], "supported")  # zT_calc=1.047 >= 1.0 @350K
@@ -184,10 +180,7 @@ class TestRecordDedup(unittest.TestCase):
     """真实校准发现:不同查询命中同一文献时,记录层必须去重(与检索层同规则)。"""
 
     def test_duplicate_records_across_passes(self):
-        try:
-            from thermolit import graph as proto  # noqa: F401
-        except Exception as e:  # langgraph 不可用时跳过
-            self.skipTest(f"graph deps unavailable: {e}")
+        from thermolit import graph as proto
 
         record = json.dumps({"material_system": "Bi2Te3", "zT_value": "0.9 @ 350 K",
                              "seebeck_coefficient": "-180 uV/K",

@@ -1,19 +1,9 @@
-"""
-schemas.py — 抽取结果的 Pydantic 契约。
-
-结构化输出分两层:
-  1. 提示词层约束 LLM 输出 JSON(profile.extraction_schema_prompt);
-  2. 本模块用 Pydantic 做确定性校验,校验失败把错误信息回喂给 LLM 重试一次。
-     (不依赖端点的 response_format/json_schema——各家兼容程度不一,校验永远在本地)
-
-evidence_sentences 是句子级证据引用:每个非 null 参数,LLM 必须同时给出
-摘录原文的完整句子,使每个数值可回溯到原文(可审计性的最后一公里)。
-"""
+"""schemas.py — Pure-stdlib extraction schema validation and evidence checking."""
 from __future__ import annotations
 
+import math
+from dataclasses import asdict, dataclass, field
 from typing import Dict, Optional
-
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 EXTRACTION_VALUE_FIELDS = (
     "material_system", "zT_value", "seebeck_coefficient",
@@ -22,10 +12,9 @@ EXTRACTION_VALUE_FIELDS = (
 )
 
 
-class ExtractionRecord(BaseModel):
-    """单篇文献段落的结构化抽取结果。"""
-
-    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+@dataclass
+class ExtractionRecord:
+    """Normalized structured extraction result for a single paper excerpt."""
 
     material_system: Optional[str] = None
     zT_value: Optional[str] = None
@@ -36,23 +25,53 @@ class ExtractionRecord(BaseModel):
     mobility: Optional[str] = None
     temperature_k: Optional[float] = None
     key_claim: Optional[str] = None
-    evidence_sentences: Dict[str, str] = Field(default_factory=dict)
+    evidence_sentences: Dict[str, str] = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
 
 
 def validate_extraction(data: object) -> tuple[Optional[dict], Optional[str]]:
-    """
-    校验 LLM 抽取输出。
-    返回 (规范化 dict, None) 或 (None, 错误说明)——错误说明用于回喂重试。
-    """
+    """Validate LLM extraction output; returns (normalized_dict, None) or (None, error)."""
     if not isinstance(data, dict):
         return None, f"输出必须是 JSON 对象,得到 {type(data).__name__}"
-    try:
-        record = ExtractionRecord.model_validate(data)
-    except ValidationError as e:
-        details = "; ".join(f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}"
-                            for err in e.errors()[:5])
-        return None, f"schema 校验失败({len(e.errors())} 处): {details}"
-    return record.model_dump(), None
+    errors: list[str] = []
+    values: dict = {}
+    for key in EXTRACTION_VALUE_FIELDS:
+        raw = data.get(key)
+        if raw is None or isinstance(raw, str):
+            values[key] = raw.strip() if isinstance(raw, str) else None
+        else:
+            errors.append(f"{key}: expected string or null, got {type(raw).__name__}")
+    raw_temp = data.get("temperature_k")
+    if raw_temp is None:
+        values["temperature_k"] = None
+    elif isinstance(raw_temp, bool):
+        errors.append("temperature_k: expected finite number or null, got bool")
+    else:
+        try:
+            temp = float(raw_temp)
+            if not math.isfinite(temp):
+                raise ValueError("non-finite")
+            values["temperature_k"] = temp
+        except (TypeError, ValueError):
+            errors.append(f"temperature_k: unable to parse float from {raw_temp!r}")
+    raw_ev = data.get("evidence_sentences")
+    if raw_ev is None:
+        values["evidence_sentences"] = {}
+    elif isinstance(raw_ev, dict):
+        ev: Dict[str, str] = {}
+        for k, v in raw_ev.items():
+            if not isinstance(k, str) or not isinstance(v, str):
+                errors.append(f"evidence_sentences.{k}: key and value must be strings")
+            else:
+                ev[k.strip()] = v.strip()
+        values["evidence_sentences"] = ev
+    else:
+        errors.append(f"evidence_sentences: expected dict or null, got {type(raw_ev).__name__}")
+    if errors:
+        return None, f"schema 校验失败({len(errors)} 处): {'; '.join(errors[:5])}"
+    return ExtractionRecord(**values).to_dict(), None
 
 
 def _norm_ws(text: str) -> str:
@@ -60,18 +79,10 @@ def _norm_ws(text: str) -> str:
 
 
 def check_evidence(data: dict, excerpt: str) -> Dict[str, list]:
-    """
-    证据句包含校验(P0-2):每条 evidence_sentences 的摘录必须(空白归一后)
-    真实存在于原文 excerpt 中,否则归入 unverified——防止 LLM 编造"看起来像原文"的句子。
-    返回 {"verified": [字段名], "unverified": [字段名]}。
-    """
+    """Verify quoted sentences appear verbatim (whitespace-normalized) in excerpt."""
     src = _norm_ws(excerpt)
     verified, unverified = [], []
-    for field, quote in (data.get("evidence_sentences") or {}).items():
-        if not quote:
-            continue
-        if _norm_ws(quote) in src:
-            verified.append(field)
-        else:
-            unverified.append(field)
+    for name, quote in (data.get("evidence_sentences") or {}).items():
+        if quote:
+            (verified if _norm_ws(quote) in src else unverified).append(name)
     return {"verified": verified, "unverified": unverified}

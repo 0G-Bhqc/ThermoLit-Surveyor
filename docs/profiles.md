@@ -15,7 +15,7 @@ MY_PROFILE = DomainProfile(
     build_table_md=my_table,           # 审计记录列表 → 《Physics Audit Table》
     gap_query_hints={...},             # 缺失参数 → 定向检索提示
     build_synthesis_prompt=...,        # 合成指令(报告必须以审计表为数值基准)
-    build_hypothesis_prompt=...,       # 可选:研究闭环(假说)
+    build_hypothesis_prompt=...,       # 可选:假说生成
     build_experiment_prompt=...,       # 可选:实验方案设计
 )
 ```
@@ -27,7 +27,7 @@ MY_PROFILE = DomainProfile(
 2. **判据用规范变量**:假说判据与实验测量目标必须使用 `thermolit.hypothesis.CANONICAL_VARS`
    中的变量(S、σ、κ_l、zT、PF…),否则无法程序化回验。
 3. **离线可测**:`audit_record` 的每个数值关系都要有单元测试;涉及 LLM 的编排逻辑用
-   假 LLM/假适配器测试(tests/test_graph_offline.py 是模板)。
+   假 LLM/假适配器测试(`tests/test_graph_offline.py` 是模板)。
 
 ## 接入步骤
 

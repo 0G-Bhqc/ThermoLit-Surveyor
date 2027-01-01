@@ -80,10 +80,9 @@ def _same_conditions(actual, target):
 
 def extract_target(excerpt, target):
     """Ask the configured model for target-bound values and their exact quotes."""
-    from langchain_core.messages import HumanMessage
-
     from thermolit.graph import _make_llm
     from thermolit.json_utils import extract_json, with_retries
+    from thermolit.llm_client import SimpleMessage
 
     prompt = (
         "Extract thermoelectric values for the target conditions from the excerpt. "
@@ -98,7 +97,7 @@ def extract_target(excerpt, target):
         f"Excerpt:\n{excerpt}"
     )
     llm = _make_llm()
-    response = with_retries(lambda: llm.invoke([HumanMessage(content=prompt)]),
+    response = with_retries(lambda: llm.invoke([SimpleMessage(content=prompt)]),
                             attempts=2, description="condition-bound extraction")
     result = extract_json(response.content)
     if not isinstance(result, dict) or not isinstance(result.get("values"), dict):

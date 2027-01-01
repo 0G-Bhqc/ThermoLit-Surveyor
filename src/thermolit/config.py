@@ -1,14 +1,40 @@
+"""config.py — Environment configuration with zero-dependency .env loading."""
+from __future__ import annotations
+
 import os
+from pathlib import Path
 
-from dotenv import load_dotenv
 
-# 支持直接把 .env.example 复制为 .env 使用(此前 README 承诺了但代码从未加载 .env)
-load_dotenv()
+def _load_dotenv_stdlib(path: Path = Path(".env")) -> None:
+    if not path.is_file():
+        return
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        if key:
+            os.environ.setdefault(key, val)
 
-# Sciverse API Settings (Load token from environment variable SCIVERSE_TOKEN)
+
+_load_dotenv_stdlib()
+
+# Search provider settings (defaults to free OpenAlex; optional: crossref, sciverse)
+THERMOLIT_PROVIDER = os.getenv("THERMOLIT_PROVIDER", "openalex")
 SCIVERSE_TOKEN = os.getenv("SCIVERSE_TOKEN", "")
+THERMOLIT_MAILTO = os.getenv("THERMOLIT_MAILTO", "thermolit-surveyor@users.noreply.github.com")
 
-# LLM Settings (DeepSeek / OpenAI compatible API, load key from DEEPSEEK_API_KEY)
+# LLM settings (OpenAI-compatible /chat/completions endpoint)
 LLM_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 LLM_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 LLM_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-v4-flash")
@@ -22,10 +48,10 @@ LLM_MAX_CONCURRENCY = int(os.getenv("LLM_MAX_CONCURRENCY", "4"))
 LLM_REQUEST_RETRIES = int(os.getenv("LLM_REQUEST_RETRIES", "3"))
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
-# 结果缓存:设为 sqlite 路径即启用(同 prompt/query 的重复调研零 API 消耗)
+# SQLite result cache path (disabled when empty)
 THERMOLIT_CACHE = os.getenv("THERMOLIT_CACHE", "")
 
 
 def is_configured(value: str) -> bool:
-    """凭证是否已真正配置(排除空串和模板占位符)。"""
+    """Return True when credential is non-empty and not a template placeholder."""
     return bool(value) and not value.startswith(("YOUR_", "your_"))

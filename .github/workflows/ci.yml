@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
   pull_request:
   workflow_dispatch:
 
@@ -19,15 +18,17 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - name: Install
-        run: pip install -e ".[dev,export,server,checkpoint]"
+      - name: Zero-dependency core test suite
+        run: |
+          pip install --no-deps -e .
+          python -m unittest discover -s tests -v
+      - name: Install extras
+        run: pip install -e ".[dev,export,server,sciverse]"
       - name: Lint (ruff)
         run: ruff check src tests eval
-      - name: Offline test suite (no API keys needed)
+      - name: Full offline test suite (with extras)
         run: python -m unittest discover -s tests -v
 
-  # 真实 API 冒烟测试:仅当仓库配置了 SCIVERSE_TOKEN secret 时真正执行,
-  # 未配置时该步骤显式跳过(job 本身恒为绿)
   integration:
     runs-on: ubuntu-latest
     needs: test
@@ -38,7 +39,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -e .
+      - run: pip install -e ".[sciverse]"
       - name: Sciverse API smoke test
         if: ${{ env.SCIVERSE_TOKEN != '' }}
         run: python -m unittest tests.test_graph_offline.TestSciverseIntegration -v

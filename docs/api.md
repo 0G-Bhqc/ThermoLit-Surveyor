@@ -37,7 +37,7 @@ docker build -t thermolit .
 docker run -p 8000:8000 --env-file .env thermolit
 ```
 
-镜像基于 `python:3.11-slim`,安装 `.[server,export,checkpoint]`,以非 root 用户运行。
+镜像基于 `python:3.11-slim`,以非 root 用户运行。
 
 ## 断点续跑
 
@@ -45,4 +45,4 @@ docker run -p 8000:8000 --env-file .env thermolit
 thermolit --checkpoint run.db --query "..."
 ```
 
-SqliteSaver 落盘每个节点状态;同 query+profile 派生同一 thread_id,中断后重跑同一命令即从断点恢复。
+`SurveyPipeline` 使用标准库 `sqlite3` 持久化每个阶段状态;同 query+profile 派生同一 `thread_id`,中断后重跑同一命令即从已完成阶段恢复。

@@ -1,3 +1,6 @@
+"""cli.py — Command-line interface for ThermoLit-Surveyor."""
+from __future__ import annotations
+
 import argparse
 import json
 import logging
@@ -25,15 +28,33 @@ def _write_json_atomic(path: Path, payload: dict, *, force: bool = False) -> Non
         if force:
             os.replace(temporary, path)
         else:
-            # A same-directory hard link publishes the finished file atomically and
-            # fails if another process created the destination after our early check.
             os.link(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
 
 
+def _run_audit(args) -> int:
+    """Offline zero-LLM physics audit mode: accepts JSON list or {'all_records': [...]}."""
+    profile = PROFILES[args.profile]
+    try:
+        raw = json.loads(Path(args.audit).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"[audit] 无法读取 {args.audit}: {exc}", file=sys.stderr)
+        return 2
+    records = raw.get("all_records") if isinstance(raw, dict) else raw
+    if not isinstance(records, list):
+        print(f"[audit] {args.audit} 必须是记录数组或包含 all_records 数组的对象", file=sys.stderr)
+        return 2
+    audits = profile.audit_records(records)
+    gaps = profile.aggregate_missing(audits)
+    n_flagged = sum(1 for a in audits if a.get("flags"))
+    print(f"[audit] profile={args.profile} records={len(audits)} flagged={n_flagged} gaps={gaps}")
+    print(profile.build_table_md(audits))
+    return 0
+
+
 def _run_verify(args) -> int:
-    """回验模式:实验测量值(SI)+ 假说 → 程序化判定,缺失变量回流为调研缺口。"""
+    """Verify mode: evaluate hypotheses deterministically against SI measurements."""
     with open(args.verify, encoding="utf-8") as f:
         results = json.load(f)
     measurements = results.get("measurements", results)
@@ -61,15 +82,12 @@ def _run_verify(args) -> int:
     if gaps:
         print(f"\n[verify] 缺失变量回流为下一轮调研缺口,建议查询: {gaps}")
 
-    # 回验报告独立落盘,避免覆盖调研输出(假说来源文件)
     out_path = Path(args.verify_output or f"{Path(args.verify).stem}_verification.json")
     if out_path.exists() and not args.force:
         print(f"[verify] 输出已存在: {out_path};如需覆盖请显式传入 --force", file=sys.stderr)
         return 2
 
-    payload = {"evaluations": evaluations,
-               "next_gap_queries": gaps,
-               "measurements": measurements}
+    payload = {"evaluations": evaluations, "next_gap_queries": gaps, "measurements": measurements}
     try:
         _write_json_atomic(out_path, payload, force=args.force)
     except FileExistsError:
@@ -85,35 +103,37 @@ def _run_verify(args) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="thermolit",
-        description="ThermoLit-Surveyor: 2-Pass 缺口驱动、物理约束的文献调研与研究闭环智能体框架")
+        description="ThermoLit-Surveyor: 2-Pass 缺口驱动、物理约束的文献调研与假说回验框架")
     parser.add_argument("--query", type=str,
                         default="Bi2Te3 thermoelectric figure of merit zT Seebeck conductivity",
                         help="初始检索查询(决定调研的对象/材料体系)")
     parser.add_argument("--profile", choices=sorted(PROFILES), default="thermoelectric",
                         help="领域 profile(决定抽取 schema 与物理审计引擎)")
+    parser.add_argument("--provider", choices=("openalex", "crossref", "sciverse"), default=None,
+                        help="检索数据源(默认 openalex 或环境变量 THERMOLIT_PROVIDER)")
     parser.add_argument("--output_report", type=str, default="deepresearch_multihop_report.md",
                         help="Markdown 调研报告输出路径")
     parser.add_argument("--output_json", type=str, default="deepresearch_all_records.json",
-                        help="结构化 JSON(抽取记录+物理审计+假说+实验方案+指标)输出路径")
+                        help="结构化 JSON 输出路径")
     parser.add_argument("--top_k", type=int, default=SEARCH_TOP_K,
                         help="每轮检索返回的段落数")
     parser.add_argument("--followup", type=int, default=NUM_FOLLOWUP_QUERIES,
                         help="Pass 2 生成的新查询数")
+    parser.add_argument("--audit", type=str, default=None, metavar="RECORDS.json",
+                        help="离线零 LLM 物理审计模式(接受记录数组或 {'all_records': [...]})")
     parser.add_argument("--verify", type=str, default=None, metavar="RESULTS.json",
-                        help="回验模式:传入实验测量值 JSON {\"measurements\": {...SI 值...}},"
-                             "对已有假说做程序化判定(不执行调研)")
+                        help="回验模式:传入实验测量值 JSON,对已有假说做程序化判定")
     parser.add_argument("--hypotheses", type=str, default=None, metavar="HYP.json",
-                        help="回验模式使用的假说文件(默认取 --output_json,即调研输出)")
+                        help="回验模式使用的假说文件(默认取 --output_json)")
     parser.add_argument("--verify_output", "--verify-output", type=str, default=None,
                         metavar="OUT.json",
-                        help="回验报告输出路径(默认 <results-stem>_verification.json);"
-                             "已存在时拒绝覆盖")
+                        help="回验报告输出路径(默认 <results-stem>_verification.json)")
     parser.add_argument("--force", action="store_true",
                         help="回验模式下允许覆盖已存在的 --verify_output 输出文件")
     parser.add_argument("--no-doi-check", action="store_true",
                         help="跳过 DOI 注册库核验(默认开启,访问 doi.org)")
     parser.add_argument("--checkpoint", type=str, default=None, metavar="PATH.db",
-                        help="启用 SqliteSaver 断点续跑(需 pip install '.[checkpoint]')")
+                        help="启用标准库 sqlite3 断点续跑")
     parser.add_argument("--export_docx", type=str, default=None, metavar="OUT.docx",
                         help="同时导出 docx 版报告(需 pip install '.[export]')")
     parser.add_argument("--log_level", type=str, default=LOG_LEVEL)
@@ -122,23 +142,26 @@ def main() -> int:
     logging.basicConfig(level=getattr(logging, args.log_level.upper(), logging.INFO),
                         format="%(asctime)s %(levelname)s %(message)s")
 
+    if args.audit:
+        return _run_audit(args)
     if args.verify:
         return _run_verify(args)
 
     from thermolit.graph import run_agent
 
     print(f"[ThermoLit-Surveyor] 开始调研: '{args.query}' "
-          f"(profile={args.profile}, top_k={args.top_k}, followup={args.followup}, "
-          f"doi_check={not args.no_doi_check})")
+          f"(profile={args.profile}, provider={args.provider or 'default'}, "
+          f"top_k={args.top_k}, followup={args.followup}, doi_check={not args.no_doi_check})")
     try:
         state = run_agent(args.query, profile=PROFILES[args.profile],
                           top_k=args.top_k, num_followup=args.followup,
                           check_dois=not args.no_doi_check,
-                          checkpoint_path=args.checkpoint)
-    except Exception as e:  # 顶层兜底:LLM 端点/网络瞬时故障给出可读错误而非裸栈
+                          checkpoint_path=args.checkpoint,
+                          provider=args.provider)
+    except Exception as e:
         print(f"[ThermoLit-Surveyor] 调研失败: {type(e).__name__}: {e}", file=sys.stderr)
-        print("[ThermoLit-Surveyor] 提示: 多为 LLM 端点瞬时故障,可直接重试"
-              "(可先配置 THERMOLIT_CACHE 使已完成的检索/抽取不重复消耗)", file=sys.stderr)
+        print("[ThermoLit-Surveyor] 提示: 请检查网络、LLM 端点配置或检索源设置"
+              "(可配置 THERMOLIT_CACHE 复用已完成结果)", file=sys.stderr)
         return 1
 
     metrics = state.get("metrics", {})
@@ -149,7 +172,7 @@ def main() -> int:
     print(f"[ThermoLit-Surveyor] 证据文献 {papers} 篇,结构化+审计记录 {records} 条")
 
     if not state.get("all_records"):
-        print("[ThermoLit-Surveyor] 警告: 未获得任何结构化记录,请检查 SCIVERSE_TOKEN 与网络。",
+        print("[ThermoLit-Surveyor] 警告: 未获得任何结构化记录,请检查检索源与网络。",
               file=sys.stderr)
         return 1
 

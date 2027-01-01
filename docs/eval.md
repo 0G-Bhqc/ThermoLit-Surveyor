@@ -48,5 +48,5 @@ python eval/real_model_smoke.py --live   # 真实 LLM(.env 任一可用端点)
 ```
 
 固定语料替身检索端,验证 提示词 → LLM → JSON 解析 → 物理审计 → 假说归一 → 实验方案 →
-报告 全链路;产物写入 `eval/results/real_model_smoke/`。闭环最后一环:
+报告 全链路;产物写入 `eval/results/real_model_smoke/`。结果回验通过:
 `thermolit --verify` 把"实验测量值"对假说做程序化回验。

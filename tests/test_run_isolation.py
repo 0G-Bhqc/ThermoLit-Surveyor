@@ -1,16 +1,15 @@
+import importlib.util
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from langgraph.graph import END, StateGraph
-
 from thermolit import graph
 
 
 class TestRunIsolation(unittest.TestCase):
-    def test_interleaved_real_graph_nodes_have_separate_usage(self):
+    def test_interleaved_pipeline_nodes_have_separate_usage(self):
         barrier = Barrier(2, timeout=10)
 
         class FakeLLM:
@@ -28,13 +27,9 @@ class TestRunIsolation(unittest.TestCase):
             llm.invoke([SimpleNamespace(content=state["initial_query"])])
             return {"material_system": state["initial_query"]}
 
-        builder = StateGraph(graph.AgentState)
-        builder.add_node("one", node)
-        builder.set_entry_point("one")
-        builder.add_edge("one", END)
-        app = builder.compile()
+        app = graph.SurveyPipeline([("one", node)])
         with patch.object(graph, "build_survey_app", return_value=app), \
-             patch.object(graph, "ChatOpenAI", FakeLLM), \
+             patch.object(graph, "OpenAICompatibleClient", FakeLLM), \
              patch.object(graph, "get_global_cache", return_value=None):
             with ThreadPoolExecutor(max_workers=2) as pool:
                 a = pool.submit(graph.run_agent, "3", check_dois=False)
@@ -47,6 +42,8 @@ class TestRunIsolation(unittest.TestCase):
         self.assertEqual(first["material_system"], "3")
         self.assertEqual(second["material_system"], "7")
 
+
+@unittest.skipIf(importlib.util.find_spec("fastapi") is None, "fastapi extra not installed")
 class TestApiConstraints(unittest.TestCase):
     def test_profile_and_bounds(self):
         from pydantic import ValidationError
@@ -86,6 +83,7 @@ class TestRunAgentConstraints(unittest.TestCase):
         self.assertEqual(captured["num_followup"], 0)
 
 
+@unittest.skipIf(importlib.util.find_spec("fastapi") is None, "fastapi extra not installed")
 class TestApiCapacityAndRetention(unittest.TestCase):
     def test_queue_capacity_and_release_after_failed_job(self):
         import threading
@@ -136,23 +134,28 @@ class TestApiCapacityAndRetention(unittest.TestCase):
         from thermolit import api
         release = threading.Event()
         started = threading.Event()
+
         def blocked(*args, **kwargs):
             started.set()
             release.wait(5)
             return {"metrics": {}}
+
         async def exercise():
             async with api._lifespan(api.app):
                 result = api.submit_survey(api.SurveyRequest(query="test"))
                 self.assertTrue(await asyncio.to_thread(started.wait, 2))
+
                 async def release_later():
                     await asyncio.sleep(0.1)
                     release.set()
+
                 releaser = asyncio.create_task(release_later())
             await releaser
             self.assertEqual(api.job_status(result["job_id"])["status"], "done")
             with self.assertRaises(HTTPException) as caught:
                 api.submit_survey(api.SurveyRequest(query="test"))
             self.assertEqual(caught.exception.status_code, 503)
+
         with patch.object(api, "_jobs", {}), \
              patch.object(api, "_executor", ThreadPoolExecutor(max_workers=1)), \
              patch.object(api, "_capacity", threading.BoundedSemaphore(10)), \

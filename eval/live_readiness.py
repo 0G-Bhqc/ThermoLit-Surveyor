@@ -48,25 +48,31 @@ def main() -> int:
     # 3. doi.org 可达性(DOI 核验,免费)
     doi_ok, doi_note = False, "未检测"
     try:
-        import requests
+        import urllib.error
+        import urllib.request
 
-        r = requests.get("https://doi.org/api/handles/10.1000/1", timeout=10)
-        doi_ok = r.status_code in (200, 404)
-        doi_note = f"HTTP {r.status_code}"
-    except Exception as e:  # noqa: BLE001
+        req = urllib.request.Request("https://doi.org/api/handles/10.1000/1",
+                                     headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            code = getattr(r, "status", 200)
+            doi_ok = code in (200, 404)
+            doi_note = f"HTTP {code}"
+    except urllib.error.HTTPError as e:
+        doi_ok = e.code in (200, 404)
+        doi_note = f"HTTP {e.code}"
+    except Exception as e:
         doi_note = f"不可达: {e}"
     CHECKS.append(("doi.org 可达(DOI 核验)", doi_ok, doi_note))
 
     # 4. 可选:真实 LLM ping
     if args.ping and llm_ok:
         try:
-            from langchain_core.messages import HumanMessage
-
             from thermolit.graph import _make_llm
-            res = _make_llm().invoke([HumanMessage(content="Reply: OK")])
+            from thermolit.llm_client import SimpleMessage
+            res = _make_llm().invoke([SimpleMessage(content="Reply: OK")])
             CHECKS.append(("LLM 真实补全", res.content.strip() != "",
                            str(res.content)[:40]))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             CHECKS.append(("LLM 真实补全", False, str(e)[:120]))
 
     print("=== live 全链路就绪自检 ===")
